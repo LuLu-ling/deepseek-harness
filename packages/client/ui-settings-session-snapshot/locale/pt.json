@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Configurações de instantâneos da árvore de trabalho",
+    "description": "Configure a retenção de instantâneos e os limites de tamanho de arquivo para desfazer mensagens da sessão."
+  }
+}

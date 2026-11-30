@@ -1,3 +1,7 @@
+import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
+import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
+import type { SessionRevertStageResult } from '@lulu-ling/dsh-session-revert/client'
+import { RemoteMock } from '@deepseek-ai/dsh-remote-mock'
 import { describe, expect, it } from 'vitest'
 import { SessionSeq, type SessionEvent, type SessionId } from '@deepseek-ai/dsh-session/types'
 import { Session } from '../src/client/sessions/session.ts'
@@ -6,16 +10,20 @@ import type { SessionSnapshot } from '../src/client/contract/snapshot.ts'
 
 const SID = 'revert-client' as SessionId
 
-function remotes(): SessionRemotes & {
-  stageCalls: SessionSeq[]
-  clearCalls: number
-} {
+type TestRemotes = SessionRemotes & {
+  sessionRevert: SessionRemotes['sessionRevert'] & {
+    stageCalls: SessionSeq[]
+    clearCalls: number
+  }
+}
+
+function remotes(): TestRemotes {
   const stageCalls: SessionSeq[] = []
   let clearCalls = 0
   const reject = (): Promise<never> => Promise.reject(new Error('unused'))
   const remote = {
     $stream: () => { throw new Error('unused') },
-    session: { prompt: reject, cancel: reject },
+    session: RemoteMock.create().remote.session,
     commands: { execute: reject },
     sessionRevert: {
       stage: (_sessionId: SessionId, atSeq: SessionSeq) => {
@@ -26,12 +34,12 @@ function remotes(): SessionRemotes & {
         clearCalls += 1
         return Promise.resolve({ ok: true as const, value: { cleared: true } })
       },
+      stageCalls,
+      get clearCalls() { return clearCalls },
     },
-    subagents: { prompt: reject, interruptByParent: reject },
-    stageCalls,
-    get clearCalls() { return clearCalls },
+    subagents: { prompt: reject, interruptByUser: reject },
   }
-  return remote as unknown as SessionRemotes & { stageCalls: SessionSeq[]; clearCalls: number }
+  return remote
 }
 
 function marker(type: 'session/revert/staged' | 'session/revert/cleared' | 'session/revert/committed', seq: number, atSeq = 1): SessionEvent {
@@ -47,8 +55,8 @@ describe('client session revert', () => {
     const session = new Session(SID, remote)
     await session.revertStage(SessionSeq(4))
     await session.revertClear()
-    expect(remote.stageCalls).toEqual([SessionSeq(4)])
-    expect(remote.clearCalls).toBe(1)
+    expect(remote.sessionRevert.stageCalls).toEqual([SessionSeq(4)])
+    expect(remote.sessionRevert.clearCalls).toBe(1)
   })
 
   it('folds staged and committed markers from the loaded window', () => {
@@ -77,17 +85,15 @@ describe('client session revert', () => {
 
   it('paints a revert before the host replies and restores it on refusal', async () => {
     const remote = remotes()
-    let finish!: (result: { ok: false }) => void
-    const gate = new Promise<{ ok: false }>((resolve) => { finish = resolve })
-    const revertRemote = remote as unknown as { sessionRevert: { stage: () => Promise<{ ok: false }> } }
-    revertRemote.sessionRevert.stage = () => gate
+    const gate = Promise.withResolvers<RemoteResult<SessionRevertStageResult>>()
+    remote.sessionRevert.stage = () => gate.promise
     const session = new Session(SID, remote)
     const published: SessionSnapshot['revert'][] = []
     const stop = session.subscribe(() => { published.push(session.getSnapshot().revert) })
     const pending = session.revertStage(SessionSeq(4))
     expect(session.getSnapshot().revert).toEqual({ staged: { atSeq: 4 }, committed: [] })
     expect(published.at(-1)).toEqual({ staged: { atSeq: 4 }, committed: [] })
-    finish({ ok: false })
+    gate.resolve({ ok: false, error: new RemoteError('session/revert-busy', 'session is running', { reason: 'running' }) })
     await pending
     expect(session.getSnapshot().revert).toEqual({ staged: null, committed: [] })
     stop()
@@ -95,15 +101,11 @@ describe('client session revert', () => {
 
   it('drops a later revert click while an earlier request is in flight', async () => {
     const remote = remotes()
-    let finishFirst!: (result: { ok: true; value: { atSeq: number; changed: boolean } }) => void
-    const firstGate = new Promise<{ ok: true; value: { atSeq: number; changed: boolean } }>((resolve) => {
-      finishFirst = resolve
-    })
+    const firstGate = Promise.withResolvers<RemoteResult<SessionRevertStageResult>>()
     let calls = 0
-    const revertRemote = remote as unknown as { sessionRevert: { stage: () => Promise<unknown> } }
-    revertRemote.sessionRevert.stage = () => {
+    remote.sessionRevert.stage = () => {
       calls += 1
-      return firstGate
+      return firstGate.promise
     }
     const session = new Session(SID, remote)
     const first = session.revertStage(SessionSeq(4))
@@ -111,7 +113,7 @@ describe('client session revert', () => {
     expect(session.getSnapshot().revert).toEqual({ staged: { atSeq: 4 }, committed: [] })
     expect(calls).toBe(1)
     await expect(second).resolves.toEqual({ ok: true, value: { atSeq: 1, changed: false } })
-    finishFirst({ ok: true, value: { atSeq: 4, changed: true } })
+    firstGate.resolve({ ok: true, value: { atSeq: 4, changed: true } })
     await first
     expect(calls).toBe(1)
   })

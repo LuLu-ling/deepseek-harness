@@ -7,7 +7,7 @@
  * @module @lulu-ling/dsh-session-revert
  */
 
-import { Context } from '@deepseek-ai/cordis'
+import { Context, Service } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { SessionSeq, type Session, type SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-session-projection'
@@ -42,7 +42,6 @@ export type {
   SessionRevertState,
   SessionRevertView,
 } from './types.ts'
-export { applyRevertProjection, humanPromptStarts, revertView, stepAdmitsInput } from './fold.ts'
 
 const pointSchema = z.object({ atSeq: z.number() }).strict()
 const rangeSchema = z.object({ atSeq: z.number(), untilSeq: z.number() }).strict()
@@ -59,7 +58,7 @@ const revertViewSchema: z.ZodType<SessionRevertView> = z.object({
 }).strict()
 
 /** Client-visible revert projection. Host state also records user-message seqs. */
-export const revertProjectionDefinition = {
+const revertProjectionDefinition = {
   key: 'revert',
   stateSchema: revertStateSchema,
   init: (): SessionRevertState => EMPTY_REVERT_STATE,
@@ -86,14 +85,17 @@ export class SessionRevertService extends TypertRemoteService {
 
   constructor(ctx: Context) {
     super(ctx, 'sessionRevert')
-    const registration = ctx.sessionProjections.register(revertProjectionDefinition)
+  }
+
+  protected async [Service.init](): Promise<void> {
+    const ctx = this.ctx
     ctx.effect(() => () => {
       this.released = true
       this.revertHandle = undefined
     }, 'sessionRevert.release')
-    void registration.then((handle) => {
-      if (!this.released) this.revertHandle = handle
-    })
+    const handle = await ctx.sessionProjections.register(revertProjectionDefinition)
+    if (this.released) return
+    this.revertHandle = handle
     ctx.on('agent/pre-step', async (payload, next) => {
       if (stepAdmitsInput(payload.messages)) await this.commit(payload.agent)
       return next()

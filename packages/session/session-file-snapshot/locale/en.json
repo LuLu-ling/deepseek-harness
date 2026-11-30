@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Worktree snapshots",
+    "description": "Capture and restore working tree files when undoing session messages."
+  }
+}

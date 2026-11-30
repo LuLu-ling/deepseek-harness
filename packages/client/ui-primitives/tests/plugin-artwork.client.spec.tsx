@@ -5,7 +5,7 @@ import {
   GuideArtworkBrowser, GuideArtworkFiles,
   PluginArtworkDefault, PluginArtworkLoop, PluginArtworkSearch, PluginArtworkSnapshot,
   PluginArtworkSounds, PluginArtworkSubagent, PluginArtworkTerminal,
-} from '@deepseek-ai/dsh-client-ui-primitives'
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
 
 afterEach(cleanup)
 

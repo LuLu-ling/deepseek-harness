@@ -241,7 +241,8 @@ async function writeCached(path: string, data: Uint8Array): Promise<void> {
  * Generate or reuse one request image below the local attachment cache root.
  * @param root - absolute attachment cache root; variants use its `request-images` child.
  * @param attachment - verified normalized attachment bytes and reference.
- * @param target - maximum dimensions, hard byte limit, and preferred byte target; a target above the source keeps the source size unless `enlarge` is set.
+ * @param target - maximum dimensions, hard byte limit, and preferred byte target; a target above the source keeps the source size
+ * unless `enlarge` is set.
  * @param policy - resolved size-reduction controls.
  * @param signal - optional cancellation for cache I/O and image transformation.
  * @returns verified request bytes and deterministic variant identity.

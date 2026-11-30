@@ -27,20 +27,20 @@ id: 2026-10-30-snapcompact-source-text
 baseline: false
 changes:
   - root: "event:agent/inbox/spliced"
-    previous: "2026-10-27-retry-control-input"
-    after: "a17b52015e779aff8315c7899c3fed15510d48289c167fc8fc3147bb1ae66eb8"
+    previous: "2026-11-24-todo-reminder-source"
+    after: "2292ab0bf9f57f64cd3d1b2713c05a09cfd6e15b3184d600f33dac46c0f7b894"
     decision: same-version
   - root: "event:developer/message"
-    previous: "2026-10-27-retry-control-input"
-    after: "b4d3e3c404a95aa3f3b4fed253a915f8d2157dfecb639ac47232f8bdee7cbf04"
+    previous: "2026-11-24-todo-reminder-source"
+    after: "50be06af997f716623b098239e75a559b40f836e5c4bc1ab1c3f9c2c7ba496c5"
     decision: same-version
   - root: "event:session/title-llm-request"
-    previous: "2026-10-27-retry-control-input"
-    after: "d983c887a6f12234c04d6aa3f38c45262f084ce2888ab6721507923c38626af9"
+    previous: "2026-11-24-todo-reminder-source"
+    after: "e0dcc8d50a46d91d63b62aa3e717ea8065ae1705d6c12046408707c96f9f5db6"
     decision: same-version
   - root: "event:user/message"
-    previous: "2026-10-27-retry-control-input"
-    after: "e449487c97cbe8b37c0beaaa8ebde915e392402bfce4f7d7e04679a956d9bdfd"
+    previous: "2026-11-24-todo-reminder-source"
+    after: "7ccd8d83c6a504946b9f3c434e510f9304ea8057963e7162fa5b0a4182aa0d5a"
     decision: same-version
 ```
 

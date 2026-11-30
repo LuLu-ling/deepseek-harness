@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Session undo",
+    "description": "Undo and restore session messages without deleting their recorded history."
+  }
+}

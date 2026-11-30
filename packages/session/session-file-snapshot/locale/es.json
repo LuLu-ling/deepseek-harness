@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Instantáneas del árbol de trabajo",
+    "description": "Guarda y restaura los archivos del árbol de trabajo al deshacer mensajes de sesión."
+  }
+}

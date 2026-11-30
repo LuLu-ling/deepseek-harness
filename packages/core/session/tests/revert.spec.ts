@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
-import { Session, SessionId, SessionSeq, foldRevert } from '@deepseek-ai/dsh-session'
+import { Session, SessionId, SessionSeq, adoptSessionEvent } from '@deepseek-ai/dsh-session'
+import { foldRevert } from '../src/revert.ts'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 
 /** User-message texts currently visible to the model. */
@@ -80,6 +81,29 @@ describe('session revert', () => {
     expect(userTexts(replayed)).toEqual(['one'])
   })
 
+  it('updates hidden model history for batched stage, clear, and commit markers', () => {
+    const session = Session.create(SessionId('revert-batch'))
+    user(session, 'one')
+    const second = user(session, 'two')
+    expect(userTexts(session)).toEqual(['one', 'two'])
+
+    session.append([['session/revert/staged', { atSeq: second }]])
+    expect(session.stagedRevert()).toEqual({ atSeq: second })
+    expect(userTexts(session)).toEqual(['one'])
+    session.append([['session/revert/cleared', {}]])
+    expect(session.stagedRevert()).toBeNull()
+    expect(userTexts(session)).toEqual(['one', 'two'])
+    session.append([
+      ['session/revert/staged', { atSeq: second }],
+      ['session/revert/committed', { atSeq: second }],
+      ['user/message', createUserMessage({ content: [{ type: 'text', text: 'three' }], source: { kind: 'user' } }), { surfaceOp: 'append' }],
+    ])
+    expect(session.stagedRevert()).toBeNull()
+    expect(userTexts(session)).toEqual(['one', 'three'])
+    expect(userTexts(Session.create(SessionId('revert-batch-restored'), session.snapshotEvents())))
+      .toEqual(['one', 'three'])
+  })
+
   it('rejects a revert payload that cannot be replayed', () => {
     const session = Session.create(SessionId('revert-invalid'))
     expect(() => session.append('session/revert/staged', { atSeq: 1.5 as never }))
@@ -93,5 +117,6 @@ describe('session revert', () => {
       data: {},
     } as SessionEvent
     expect(() => Session.create(SessionId('revert-bad-seed'), [bad])).toThrow(/atSeq/)
+    expect(() => adoptSessionEvent(bad)).toThrow(/atSeq/)
   })
 })

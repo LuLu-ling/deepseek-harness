@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -8,7 +8,8 @@ import type { ContextFormed, UserMessage } from '@deepseek-ai/dsh-llm'
 import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
 import type { Session } from '@deepseek-ai/dsh-session'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
-import SessionRevertService, { applyRevertProjection, humanPromptStarts, revertProjectionDefinition } from '@lulu-ling/dsh-session-revert'
+import SessionRevertService from '@lulu-ling/dsh-session-revert'
+import { applyRevertProjection, humanPromptStarts } from '../src/fold.ts'
 import type { SessionRevertState } from '@lulu-ling/dsh-session-revert'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 
@@ -272,42 +273,54 @@ describe('SessionRevertService', () => {
     await expect(service.stage(agent, first.seq)).rejects.toThrow('cannot get required service "agents" in inactive context')
   })
 
-  it('refuses before its projection registers and drops a registration that lands after dispose', async () => {
+  it.each(['ready', 'dispose', 'reject'] as const)('awaits its projection before activation: %s', async (ending) => {
     const ctx = new Context()
     await ctx.plugin(SessionStore)
     await ctx.plugin(SessionProjectionRegistry)
     await ctx.plugin(AgentRegistry)
-    const registered = Promise.withResolvers<Awaited<ReturnType<typeof ctx.sessionProjections.register>>>()
-    const register = vi.spyOn(ctx.sessionProjections, 'register').mockReturnValue(registered.promise)
-    const fiber = await ctx.plugin(SessionRevertService)
+    const entered = Promise.withResolvers<undefined>()
+    const release = Promise.withResolvers<undefined>()
+    const register = ctx.sessionProjections.register.bind(ctx.sessionProjections)
+    const spy = vi.spyOn(ctx.sessionProjections, 'register').mockImplementation(async (definition) => {
+      const handle = await register(definition)
+      entered.resolve(undefined)
+      await release.promise
+      return handle
+    })
+    onTestFinished(async () => {
+      release.resolve(undefined)
+      spy.mockRestore()
+      await ctx.fiber.dispose()
+    })
+    const fiber = ctx.plugin(SessionRevertService)
+    await entered.promise
+    expect(ctx.get('sessionRevert')).toBeUndefined()
     const session = ctx.sessions.create(SessionId('revert-late-projection'))
-    const agent: Agent = {
-      id: session.id,
-      options: {},
-      session,
-      inbox: createInboxStub(),
-      model: { current: () => undefined, select: () => {} },
-      ctx,
-      status: 'idle',
-      send: () => {},
-      followup: () => {},
-      steer: () => {},
-      inject: () => {},
-      cancel: () => {},
-      runMaintenance: task => task(new AbortController().signal),
-      whenIdle: () => Promise.resolve(),
-    }
-    await ctx.agents.register(agent)
-    const service = ctx.sessionRevert
     const first = session.append('user/message', prompt('one'), { surfaceOp: 'append' })
-    await expect(service.stage(agent, first.seq)).rejects.toThrow('revert projection is not registered')
-    await fiber.dispose()
-    register.mockRestore()
-    const real = await ctx.sessionProjections.register({ ...revertProjectionDefinition, key: 'revert-late' as 'revert' })
-    registered.resolve(real)
-    await registered.promise
-    await Promise.resolve()
-    expect(Reflect.get(service, 'revertHandle')).toBeUndefined()
+    if (ending === 'dispose') {
+      const disposal = fiber.dispose()
+      release.resolve(undefined)
+      await disposal
+      expect(ctx.get('sessionRevert')).toBeUndefined()
+    } else if (ending === 'reject') {
+      const failure = expect(Promise.resolve(fiber)).rejects.toThrow('registration failed')
+      release.reject(new Error('registration failed'))
+      await failure
+      expect(ctx.get('sessionRevert')).toBeUndefined()
+    } else {
+      release.resolve(undefined)
+      await fiber
+      expect(ctx.sessionProjections.snapshot(session).values.revert).toEqual({ staged: null, committed: [] })
+      const agent: Agent = {
+        id: session.id, options: {}, session, inbox: createInboxStub(),
+        model: { current: () => undefined, select: () => {} }, ctx, status: 'idle',
+        send: () => {}, followup: () => {}, steer: () => {}, inject: () => {}, cancel: () => {},
+        runMaintenance: task => task(new AbortController().signal), whenIdle: () => Promise.resolve(),
+      }
+      await ctx.agents.register(agent)
+      await expect(ctx.sessionRevert.stage(agent, first.seq)).resolves.toEqual({ atSeq: first.seq, changed: true })
+      expect(userTexts(session)).toEqual([])
+    }
   })
 
   it('reads the second stage only after the first file restore appends', async () => {

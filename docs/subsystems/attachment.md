@@ -134,9 +134,9 @@ interface StoredImageAttachment {
 ```ts type-equiv
 /** Deterministic request-image target selected by one exact model route for one attachment. */
 interface ImageRequestTarget {
-  /** Maximum request width in pixels; byte-limit enforcement can produce a smaller image. A target above the source keeps the source width unless `enlarge` is set. */
+  /** Maximum request width in pixels; byte enforcement may shrink it. Larger targets keep the source width unless `enlarge` is set. */
   width: number
-  /** Maximum request height in pixels; byte-limit enforcement can produce a smaller image. A target above the source keeps the source height unless `enlarge` is set. */
+  /** Maximum request height in pixels; byte enforcement may shrink it. Larger targets keep the source height unless `enlarge` is set. */
   height: number
   /** Hard encoded-byte limit before base64 expansion or Files API upload; successful results never exceed it. */
   maxImageBytes: number

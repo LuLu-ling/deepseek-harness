@@ -64,6 +64,9 @@
       "path": "../../session/session-turn-outline"
     },
     {
+      "path": "../../session/session-revert"
+    },
+    {
       "path": "../../subagent/subagent"
     },
     {
@@ -127,7 +130,7 @@
       "path": "../ui-file-drag"
     },
     {
-      "path": "../../core/tool-executor-ptc"
+      "path": "../../core/tool-registry-ptc"
     },
     {
       "path": "../ui-context-menu"

@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Worktree snapshot settings",
+    "description": "Configure snapshot retention and file size limits for session undo."
+  }
+}

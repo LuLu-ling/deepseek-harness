@@ -1,8 +1,8 @@
 /** The file-snapshot settings page: the limits a revert's worktree snapshots are bound by. */
 
 import type {} from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
-import { SettingsForm, SettingsValueField } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import { SettingsForm, SettingsValueField } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { formLabels, type SnapshotSettingsLocaleKey } from './locales.ts'
 import type { SnapshotCardFace, SnapshotCardState } from './snapshot-card-controller.ts'
 

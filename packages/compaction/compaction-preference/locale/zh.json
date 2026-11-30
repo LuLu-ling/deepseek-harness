@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "自动压缩方式",
+    "description": "选择摘要或 snapcompact 作为自动会话压缩方式。"
+  }
+}

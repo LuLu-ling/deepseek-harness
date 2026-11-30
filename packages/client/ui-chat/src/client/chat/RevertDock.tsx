@@ -2,18 +2,18 @@ import { useState } from 'react'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { SessionSnapshot } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { Context } from '@deepseek-ai/cordis'
-import { IconChevronDownOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
+import { IconChevronDownOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { hiddenUserMessages, stagedRevertActions } from '../revert-commands.ts'
 import { NS, type ChatKey } from '../locale.ts'
 import css from './RevertDock.module.css'
 
 /** Callbacks the dock uses to move or drop the staged boundary. */
 export interface RevertDockInjected {
-  hiddenMessages(): readonly { readonly seq: number; readonly text: string }[]
+  hiddenMessages: () => readonly { readonly seq: number; readonly text: string }[]
   /** Make this hidden message visible again; later hidden messages stay hidden. */
-  restore(seq: number): void
+  restore: (seq: number) => void
   /** Drop the staged boundary. Frozen ranges stay hidden. */
-  clear(): void
+  clear: () => void
 }
 
 export interface RevertDockProps extends RevertDockInjected {
@@ -78,8 +78,8 @@ export function registerRevertDock(ctx: Context): void {
       const actions = stagedRevertActions(ctx, session)
       return {
         hiddenMessages: () => session === undefined ? [] : hiddenUserMessages(session),
-        restore: actions.restore,
-        clear: actions.clear,
+        restore: (seq) => { actions.restore(seq) },
+        clear: () => { actions.clear() },
       }
     },
   }, RevertDock))

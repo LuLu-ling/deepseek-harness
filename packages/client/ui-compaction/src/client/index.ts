@@ -21,7 +21,7 @@ import { acceptedMethod, COMPACTION_NS, modelDeclaresImage, type CompactionMetho
 export type { CompactionMethodInjected, CompactionMethodRowProps } from './CompactionMethodRow.tsx'
 export type { CompactionLocaleKey } from './locales.ts'
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
     /** Compaction popup and settings copy. */
     'settings.compaction': CompactionLocaleKey

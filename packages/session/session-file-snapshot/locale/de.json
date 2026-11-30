@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Arbeitsbaum-Snapshots",
+    "description": "Erfassen Sie Dateien des Arbeitsbaums und stellen Sie diese beim Rückgängigmachen von Sitzungsnachrichten wieder her."
+  }
+}

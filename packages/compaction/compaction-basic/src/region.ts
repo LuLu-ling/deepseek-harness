@@ -589,11 +589,12 @@ function buildSummarizationInput(
   // oxlint-disable-next-line typescript/no-non-null-assertion
   const head = systemHead(session, session.surface.nodes[0]!)
   const system = head === undefined ? null : session.deriveEventMessage(head)
-  const regionMessages = shadowedSeqs.flatMap((seq) => {
-    if (session.omittedByRevert(seq)) return []
-    const event = session.eventAt(seq)
-    return event === undefined ? [] : [session.deriveEventMessage(event)]
-  }).filter((message): message is Message => message !== null)
+  const regionMessages = shadowedSeqs
+    .filter(seq => !session.omittedByRevert(seq))
+    // Existing Session history read; migration deferred.
+    // oxlint-disable-next-line typescript/no-non-null-assertion, typescript/no-deprecated
+    .map(seq => session.deriveEventMessage(session.eventAt(seq)!))
+    .filter((message): message is Message => message !== null)
   return {
     ...header?.tools === undefined ? {} : { tools: header.tools },
     messages: system === null ? regionMessages : [system, ...regionMessages],

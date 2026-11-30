@@ -708,9 +708,10 @@ describe('WorkspaceController deleteSession', () => {
     const session = ctx.sessions.create(brandString<SessionId>('stuck'))
     const persistence = ctx.sessionPersistence as { delete: (id: SessionId) => Promise<void> }
     persistence.delete = vi.fn(async () => { throw new Error('disk full') })
-    await expect(controller.deleteSession({ sessionId: session.id })).rejects.toMatchObject({
-      code: 'workspace/delete-failed',
-      message: expect.stringContaining('disk full'),
-    })
+    const failure: unknown = await controller.deleteSession({ sessionId: session.id })
+      .then(() => { throw new Error('expected Session deletion to fail') }, (error: unknown) => error)
+    if (!(failure instanceof RemoteError)) throw new Error('expected the Remote deletion failure', { cause: failure })
+    expect(failure.code).toBe('workspace/delete-failed')
+    expect(failure.message).toContain('disk full')
   })
 })

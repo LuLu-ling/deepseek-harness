@@ -2,7 +2,7 @@
  * Delete confirmation dialog. The menu action is a context-menu contribution.
  */
 import { useEffect, useState } from 'react'
-import { Button, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type {
   SessionDeleteConfirmInjected, SessionDeleteConfirmProps, SessionDeleteConfirmRequest,
 } from '../contract/slots.ts'

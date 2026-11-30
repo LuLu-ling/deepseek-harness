@@ -3,9 +3,11 @@ import { describe, expect, it } from 'vitest'
 import { DatabaseSync } from 'node:sqlite'
 import { readdir } from 'node:fs/promises'
 import { join } from 'node:path'
+import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import { Session, SessionId } from '@deepseek-ai/dsh-session'
 import { meta, oneTurnLog, runPersistenceContract } from '../../session-persistence/tests/contract.ts'
 import { persistenceFixture } from './fixtures/persistence.ts'
-import { storedEvents } from './fixtures/store.ts'
+import { headSegment, storedEvents } from './fixtures/store.ts'
 
 runPersistenceContract('sqlite', async () => {
   const fixture = await persistenceFixture()
@@ -18,6 +20,47 @@ runPersistenceContract('sqlite', async () => {
       return { persistence: reopened.persistence, dispose: () => reopened.context.fiber.dispose() }
     },
   }
+})
+
+it.each(['clear', 'commit'] as const)('restores a staged revert after restart and persists its %s', async (ending) => {
+  const fixture = await persistenceFixture()
+  const session = Session.create(SessionId(`restart-revert-${ending}`))
+  const prompt = (text: string) => createUserMessage({ content: [{ type: 'text' as const, text }], source: { kind: 'user' } })
+  session.append('user/message', prompt('one'), { surfaceOp: 'append' })
+  const second = session.append('user/message', prompt('two'), { surfaceOp: 'append' })
+  session.append('session/revert/staged', { atSeq: second.seq })
+  const initial = await fixture.mount('sqlite')
+  const writer = await initial.persistence.create(session.header)
+  await writer.append(session.snapshotEvents())
+  await writer.close()
+  await initial.context.fiber.dispose()
+
+  const reopened = await fixture.mount('sqlite')
+  const resumed = await reopened.persistence.open(session.id, 'write')
+  const read = await resumed.read()
+  const restored = Session.fromRestore(session.id, read.events, resumed.header, resumed.inheritedEventCount, read.eventState)
+  expect(restored.stagedRevert()).toEqual({ atSeq: second.seq })
+  expect(restored.deriveMessages().flatMap(message => message.role === 'user'
+    ? message.content.flatMap(block => block.type === 'text' ? [block.text] : []) : [])).toEqual(['one'])
+  if (ending === 'clear') restored.append('session/revert/cleared', {})
+  else restored.append('session/revert/committed', { atSeq: second.seq })
+  restored.append('user/message', prompt('three'), { surfaceOp: 'append' })
+  await resumed.append(restored.snapshotEvents().slice(read.events.length))
+  await resumed.close()
+  await reopened.context.fiber.dispose()
+
+  const final = await fixture.mount('sqlite')
+  await using reader = await final.persistence.open(session.id, 'read')
+  const finalRead = await reader.read()
+  const recovered = Session.fromRestore(session.id, finalRead.events, reader.header, reader.inheritedEventCount, finalRead.eventState)
+  expect(recovered.stagedRevert()).toBeNull()
+  expect(recovered.deriveMessages().flatMap(message => message.role === 'user'
+    ? message.content.flatMap(block => block.type === 'text' ? [block.text] : []) : []))
+    .toEqual(ending === 'clear' ? ['one', 'two', 'three'] : ['one', 'three'])
+  await reader.close()
+  await final.persistence.delete(session.id)
+  expect(await final.persistence.list()).toEqual([])
+  expect(await final.persistence.stat(session.id)).toBeUndefined()
 })
 
 describe('SQLite persistence plugin', () => {
@@ -44,11 +87,11 @@ describe('SQLite persistence plugin', () => {
     await context.fiber.dispose()
     const db = new DatabaseSync(join(fixture.root, '.segments', 'sessions.sqlite'))
     try {
-      const thread = db.prepare('SELECT header, tail_segment_uuid FROM traces WHERE trace_uuid = ?').get(header.id)
-      expect(JSON.parse(String(thread?.header))).toEqual({ ...header, delegationDepth: 0 })
-      const segment = db.prepare('SELECT parent_segment_uuid, parent_end_seq, base_seq FROM segments WHERE segment_uuid = ?').get(thread?.tail_segment_uuid as string)
-      expect(segment).toEqual({ parent_segment_uuid: null, parent_end_seq: null, base_seq: 0 })
-      expect(storedEvents(db, thread?.tail_segment_uuid as string)).toEqual(events)
+      const stored = db.prepare('SELECT header FROM sessions WHERE session_id = ?').get(header.id)
+      expect(JSON.parse(String(stored?.header))).toEqual({ ...header, delegationDepth: 0 })
+      const head = headSegment(db, header.id)
+      expect(db.prepare('SELECT parent_id, base_seq FROM segments WHERE segment_id = ?').get(head)).toEqual({ parent_id: null, base_seq: 0 })
+      expect(storedEvents(db, head)).toEqual(events)
     } finally {
       db.close()
     }

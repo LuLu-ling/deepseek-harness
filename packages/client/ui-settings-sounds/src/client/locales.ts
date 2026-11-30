@@ -1,5 +1,5 @@
 /** Locale bundles for the prompt-sound settings page. */
-import type { SettingsFormLabels } from '@deepseek-ai/dsh-client-ui-primitives'
+import type { SettingsFormLabels } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { SOUND_IDS, type SoundId } from '../sound-choices.ts'
 
 const SOUND_TITLES = {

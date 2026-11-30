@@ -29,9 +29,13 @@ Import it from `compaction-basic`. Do not mount it in `cordis.yml`.
 
 ```ts
 import { compactSnapcompact } from '@lulu-ling/dsh-snapcompact'
+import { createUserMessage } from '@deepseek-ai/dsh-llm'
 
 const archive = await compactSnapcompact({
-  messages,
+  messages: [createUserMessage({
+    content: [{ type: 'text', text: 'Keep the working tree unchanged.' }],
+    source: { kind: 'user' },
+  })],
   model: { api: 'anthropic', id: 'claude-opus-4-7' },
   includeThinking: false,
   maxFrames: 4,

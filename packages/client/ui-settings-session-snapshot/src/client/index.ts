@@ -23,7 +23,7 @@ export type { SnapshotCardProps } from './SnapshotCard.tsx'
 export type { SnapshotCardFace, SnapshotCardState, SnapshotSettings } from './snapshot-card-controller.ts'
 export type { SnapshotSettingsLocaleKey } from './locales.ts'
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
     /** File-snapshot settings page copy. */
     'settings.sessionSnapshot': SnapshotSettingsLocaleKey

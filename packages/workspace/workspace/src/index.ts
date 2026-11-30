@@ -157,8 +157,8 @@ declare module '@deepseek-ai/cordis' {
      */
     'workspace/session-archived'(request: SessionActivityRequest): Promise<void> | void
     /**
-     * Cancel or settle archive follow-up work before making a Session available again.
-     * A rejection retains the archived state.
+     * Cancel or settle archive follow-up work before unarchiving or deleting a Session.
+     * A rejection retains the registry state.
      * @param request - Session about to leave the archive set.
      * @mode parallel
      */
@@ -499,8 +499,8 @@ export class WorkspaceRegistry extends Service {
 
   /**
    * Drop one idle session from the archive set, the pin set, and every account.
-   * Activity rejects before any write. A failed account write restores the global set.
-   * Does not delete the session log.
+   * Activity rejects and archived follow-up work settles before any write.
+   * A failed account write restores the global set. Does not delete the session log.
    * @param sessionId - The session to drop from the registry.
    * @returns resolution after the registry writes.
    */
@@ -513,6 +513,9 @@ export class WorkspaceRegistry extends Service {
         'workspace/session-activity', { sessionId }, () => Promise.resolve([]),
       )
       if (activity.length > 0) throw new WorkspaceActiveSessionError(sessionId, activity, 'delete')
+      if (this.requireState().archivedSessionIds.includes(sessionId)) {
+        await this.ctx.parallel('workspace/session-unarchiving', { sessionId })
+      }
       const state = this.requireState()
       const next = {
         ...state,
@@ -528,6 +531,10 @@ export class WorkspaceRegistry extends Service {
         if (globalChanged) await this.setState(state)
         throw error
       }
+      this.headers.delete(sessionId)
+      this.sessionPaths.delete(sessionId)
+      this.missingSessionPaths.delete(sessionId)
+      this.invalidSessionPaths.delete(sessionId)
     })
   }
 

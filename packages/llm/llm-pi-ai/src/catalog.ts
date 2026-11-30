@@ -953,7 +953,7 @@ export function resolveRouteModels(
       if (efforts === false) {
         invalid(provider, `model "${entry.id}" sets defaultEffort while reasoningEfforts is false`)
       }
-      if (typeof efforts === 'object' && efforts !== null && efforts[entry.defaultEffort] === undefined) {
+      if (typeof efforts === 'object' && efforts[entry.defaultEffort] === undefined) {
         invalid(provider, `model "${entry.id}" defaultEffort "${entry.defaultEffort}" is not one of its reasoningEfforts`)
       }
       configuredDefaultEffort.set(entry.id, entry.defaultEffort)

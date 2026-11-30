@@ -20,7 +20,7 @@ export type { SoundsCardProps } from './SoundsCard.tsx'
 export type { SoundsCardFace, SoundsCardState, SoundsSettings } from './sounds-card-controller.ts'
 export type { SoundsLocaleKey } from './locales.ts'
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
     /** Prompt-sound settings page copy. */
     'settings.sounds': SoundsLocaleKey

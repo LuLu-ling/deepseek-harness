@@ -14,7 +14,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-commands/client'
 import type { ConversationController, SessionInput } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { ShortcutCommandId } from '@deepseek-ai/dsh-client-shortcuts/client'
 import type { ClientSessionContext } from '@deepseek-ai/dsh-client-ui-input-trigger/client'
-import { IconRefreshOutlineRegular, type IconProps } from '@deepseek-ai/dsh-client-ui-primitives'
+import { IconRefreshOutlineRegular, type IconProps } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { SessionSeq, type SessionEvent, type SessionId } from '@deepseek-ai/dsh-session/types'
 import { NS } from './locale.ts'
 import css from './revert-commands.module.css'
@@ -52,7 +52,11 @@ function userMessages(session: SessionFace): SessionEvent<'user/message'>[] {
   return found
 }
 
-/** Hidden human prompts, oldest first, with their plain text. */
+/**
+ * Hidden human prompts, oldest first, with their plain text.
+ * @param session - session whose loaded history supplies the staged prompts.
+ * @returns hidden human prompts in the loaded window, or an empty array without a staged revert.
+ */
 export function hiddenUserMessages(session: SessionFace): readonly { readonly seq: number; readonly text: string }[] {
   const staged = session.getSnapshot().revert.staged
   if (staged === null) return []

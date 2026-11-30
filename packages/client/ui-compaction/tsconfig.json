@@ -9,6 +9,7 @@
     { "path": "../../../vendor/cordis" },
     { "path": "../locale/tsconfig.client.json" },
     { "path": "../store" },
+    { "path": "../../test-support/client-runtime" },
     { "path": "../ui-commands" },
     { "path": "../ui-input-trigger" },
     { "path": "../ui-primitives" },

@@ -3,9 +3,9 @@ import { useId, useRef, useState } from 'react'
 import type {} from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
 import {
   IconCheckOutlineRegular, IconChevronDownOutlineRegular, Menu, MenuItemButton, SettingsForm, Tag,
-} from '@deepseek-ai/dsh-client-ui-primitives'
-import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
-import type { SettingsFieldState } from '@deepseek-ai/dsh-client-ui-primitives'
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
+import type { SettingsFieldState } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { SOUND_IDS } from '../sound-choices.ts'
 import type { SoundField } from './playback.ts'
 import { formLabels, type SoundsLocaleKey } from './locales.ts'

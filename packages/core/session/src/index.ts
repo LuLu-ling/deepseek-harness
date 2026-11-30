@@ -29,7 +29,6 @@ import { buildForkSeed } from './fork.ts'
 import { SessionForkError } from './fork-error.ts'
 import { buildSessionHeader } from './validation.ts'
 
-export { applyRevertEvent, assertRevertEventData, emptyRevertFold, foldRevert, revertExcludes } from './revert.ts'
 export type { RevertFoldState, RevertRange, RevertStage } from './revert.ts'
 export { buildForkSeed } from './fork.ts'
 export { SessionForkError } from './fork-error.ts'
@@ -115,6 +114,7 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
  */
 export function adoptSessionEvent<T extends SessionEvent>(event: T): T {
   validateSessionEventData(event, `session event at seq ${event.seq}`)
+  assertRevertEventData(event, `session event at seq ${event.seq}`)
   validateSurfaceMetadata(event)
   assertMessageEventShape(
     event,
@@ -610,7 +610,10 @@ export class Session {
         const callbacks = collectSessionCallbacks(entry.emitCtx, [entry.carrier, 'session/event', ...args])
         return { event, args, callbacks }
       })
-      for (const event of events) this.log.push(event)
+      for (const event of events) {
+        this.log.push(event)
+        this.noteRevert(event)
+      }
       this.eventsSnapshot = undefined
       acceptSurface()
       if (entry !== undefined) {

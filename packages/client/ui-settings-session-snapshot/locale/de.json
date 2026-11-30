@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Einstellungen für Arbeitsbaum-Snapshots",
+    "description": "Konfigurieren Sie Snapshot-Aufbewahrung und Dateigrößenlimits zum Rückgängigmachen von Sitzungsnachrichten."
+  }
+}

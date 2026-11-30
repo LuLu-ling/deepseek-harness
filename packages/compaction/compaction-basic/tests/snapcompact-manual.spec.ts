@@ -1,10 +1,10 @@
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { AttachmentId } from '@deepseek-ai/dsh-attachment'
 import type { SaveImageAttachment } from '@deepseek-ai/dsh-attachment'
-import { BasicCompactionEngine } from '@deepseek-ai/dsh-compaction-basic'
+import { BasicCompactionEngine, type BasicCompactionConfig } from '@deepseek-ai/dsh-compaction-basic'
 import { ManualCompactionError } from '@deepseek-ai/dsh-compaction'
 import { createUserMessage, LlmAdapter } from '@deepseek-ai/dsh-llm'
 import type { LlmResolvedModelInfo, RequestMessage, StreamChunk } from '@deepseek-ai/dsh-llm'
@@ -60,7 +60,9 @@ class VisionAdapter extends LlmAdapter {
   }
 }
 
-async function harness(): Promise<{ ctx: Context; agent: Agent; compact: CountingEngine; adapter: VisionAdapter }> {
+async function harness(
+  config: BasicCompactionConfig = {},
+): Promise<{ ctx: Context; agent: Agent; compact: CountingEngine; adapter: VisionAdapter }> {
   const ctx = new Context()
   await mountAgentLoopTestDependencies(ctx)
   await ctx.plugin(AgentLoop, { agents: [] })
@@ -76,7 +78,7 @@ async function harness(): Promise<{ ctx: Context; agent: Agent; compact: Countin
       height: 32,
     }))),
   })
-  const compact = new CountingEngine(ctx, { auto: false })
+  const compact = new CountingEngine(ctx, { ...config, auto: false })
   const agent = await ctx.agentLoop.create(SessionId('snapcompact-manual'), { provider: MODEL, model: MODEL })
   return { ctx, agent, compact, adapter }
 }
@@ -146,11 +148,15 @@ describe('automatic snapcompact', () => {
     expect(compact.calls).toHaveLength(1)
   }, 60_000)
 
-  it('summarizes under pressure instead of leaving the history above the threshold', async () => {
-    const { agent, compact } = await snapcompactPreferred(100_000, 200_000, 80_000)
-    vi.spyOn(compact as unknown as { frameCapFrom: () => Promise<number> }, 'frameCapFrom').mockResolvedValue(0)
-    const result = await compact.compactIfNeeded(agent, 'pressure', SIGNAL)
-    expect(result).not.toBeNull()
+  it('summarizes under pressure and reports retained context that cannot fit', async () => {
+    const { ctx, agent, compact, adapter } = await harness({ compactionRetries: 0 })
+    ctx.reflect.provide('compactionPreference', { method: 'snapcompact' })
+    adapter.contextWindow = 100_000
+    await seed(agent, 'x'.repeat(200_000))
+    await seed(agent, 'x'.repeat(480_000))
+    agent.session.append('turn/start', { turn: 2 })
+    await expect(compact.compactIfNeeded(agent, 'pressure', SIGNAL))
+      .rejects.toThrow('compaction still above threshold after 1 compaction attempts')
     expect(compact.calls).toHaveLength(1)
   }, 60_000)
 

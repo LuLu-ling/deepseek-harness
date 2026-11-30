@@ -2,7 +2,7 @@
 // retain the command's complete settlement text.
 
 import type { MessageImageLoader } from '@deepseek-ai/dsh-client-ui-conversation/client'
-import type { PropsRenderFactories } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsRenderFactories } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { ChatViewSlotProps, CommandRowOwnerProps } from '../contract/slots.ts'
 import { CompactionItem, type CompactionRowInjected } from './CompactionItem.tsx'
 import { GenericCommandCard } from './GenericCommandCard.tsx'

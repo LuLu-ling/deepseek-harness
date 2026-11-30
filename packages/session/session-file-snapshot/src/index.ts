@@ -14,9 +14,10 @@ import { Context, Service, type Volatile } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { SessionEvent, SessionId } from '@deepseek-ai/dsh-session'
 import type { ProjectionDefinition, ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
-import { humanPromptStarts, type SessionRevertFiles } from '@lulu-ling/dsh-session-revert'
+import type { SessionRevertFiles } from '@lulu-ling/dsh-session-revert'
 import z from '@deepseek-ai/schemastery'
 import { z as zod } from 'zod'
+import { DEFAULT_DISK_LIMIT_BYTES, DEFAULT_GC_INTERVAL_MS, DEFAULT_HISTORY_LIMIT, DEFAULT_MAX_AGE_MS } from './defaults.ts'
 import {
   MAX_UNTRACKED_BYTES,
   captureTree,
@@ -37,19 +38,7 @@ import {
   type StageRecord,
 } from './git.ts'
 
-export { MAX_UNTRACKED_BYTES, type FileDiff, type SnapshotId, type StageRecord }
-
-/** How many trees one worktree keeps when `historyLimit` is omitted. */
-export const DEFAULT_HISTORY_LIMIT = 100
-
-/** How many bytes the snapshot root may use when `diskLimitBytes` is omitted. 5 GiB. */
-export const DEFAULT_DISK_LIMIT_BYTES = 5 * 1024 * 1024 * 1024
-
-/** How long one tree is kept when `maxAgeMs` is omitted. Matches a 7-day prune. */
-export const DEFAULT_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000
-
-/** How often a timed sweep runs when `gcIntervalMs` is omitted. Matches an hourly cleanup. */
-export const DEFAULT_GC_INTERVAL_MS = 60 * 60 * 1000
+export type { FileDiff, SnapshotId, StageRecord }
 
 /** Plugin config. Every limit has a default and applies live. */
 export interface SessionSnapshotConfig {
@@ -95,7 +84,7 @@ const EMPTY_STEPS: SnapshotStepsState = { turn: null, step: 0, messages: [] }
 const count = zod.number().int().nonnegative()
 
 /** Host-only projection behind {@link SessionSnapshotService}'s boundary lookup. */
-export const snapshotStepsProjectionDefinition = {
+const snapshotStepsProjectionDefinition = {
   key: 'fileSnapshotSteps',
   stateSchema: zod.object({
     turn: count.nullable(),
@@ -113,7 +102,7 @@ export const snapshotStepsProjectionDefinition = {
  * @param event - next committed event.
  * @returns the same reference when the event changes nothing.
  */
-export function applySnapshotSteps(state: SnapshotStepsState, event: SessionEvent): SnapshotStepsState {
+function applySnapshotSteps(state: SnapshotStepsState, event: SessionEvent): SnapshotStepsState {
   switch (event.type) {
     case 'turn/start':
       return { ...state, turn: event.data.turn, step: 0 }
@@ -160,15 +149,22 @@ export class SessionSnapshotService extends Service {
   private readonly holds = new Set<Set<string>>()
   /** Open reverts by session. A miss reads the saved record, so a restart keeps file undo. */
   private readonly stages = new Map<string, StageRecord>()
-  /** Where each user message landed. Resolves once the projection registers. */
-  private readonly steps: Promise<ProjectionHandle<SnapshotStepsState>>
+  private steps!: ProjectionHandle<SnapshotStepsState>
+  private released = false
 
   constructor(ctx: Context, config: SessionSnapshotConfig) {
     super(ctx, 'sessionSnapshots')
     this.config = config
     this.enabled = config.snapshots !== false
     this.dataDir = snapshotRoot(config.dataDir)
-    this.steps = ctx.sessionProjections.register(snapshotStepsProjectionDefinition)
+  }
+
+  protected async [Service.init](): Promise<void> {
+    const ctx = this.ctx
+    ctx.effect(() => () => { this.released = true })
+    const steps = await ctx.sessionProjections.register(snapshotStepsProjectionDefinition)
+    if (this.released) return
+    this.steps = steps
     this.armSweep()
     ctx.on('loader/volatile-update', () => { this.armSweep() })
     ctx.effect(() => () => { this.clearSweep() })
@@ -179,7 +175,7 @@ export class SessionSnapshotService extends Service {
     }
     ctx.effect(() => ctx.sessionRevert.bindFiles(files))
     ctx.on('agent/pre-step', async (payload, next) => {
-      if (payload.step <= 1 || humanPromptStarts(payload.messages)) {
+      if (payload.step <= 1 || payload.messages.some(message => message.source.kind === 'user')) {
         try {
           await this.captureTurn(payload.agent, payload.turn, payload.step)
         } catch (error: unknown) {
@@ -426,7 +422,7 @@ export class SessionSnapshotService extends Service {
 
   /** Tree captured before the step that logged `atSeq`, else before its turn. */
   private async turnSnapshot(agent: Agent, cwd: string, atSeq: number): Promise<SnapshotId | undefined> {
-    const steps = (await this.steps).stateOf(agent.session)
+    const steps = this.steps.stateOf(agent.session)
     const position = steps.messages.find(([seq]) => seq === atSeq)
     if (position === undefined) return undefined
     const [, turn, step] = position

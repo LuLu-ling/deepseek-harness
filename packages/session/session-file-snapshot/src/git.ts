@@ -36,7 +36,11 @@ export interface StageRecord {
   readonly staged?: SnapshotId
 }
 
-/** Where snapshot git directories live. */
+/**
+ * Where snapshot git directories live.
+ * @param dataDir - explicit root, or undefined to use the configured home directory.
+ * @returns the explicit nonempty root, `$DSH_HOME/snapshot`, or `~/.dsh/snapshot`.
+ */
 export function snapshotRoot(dataDir: string | undefined): string {
   if (dataDir !== undefined && dataDir !== '') return dataDir
   const home = process.env['DSH_HOME']
@@ -485,7 +489,8 @@ async function readJson(path: string): Promise<unknown> {
     throw error
   }
   try {
-    return JSON.parse(text) as unknown
+    const value: unknown = JSON.parse(text)
+    return value
   } catch {
     // A torn or hand-edited file reads as empty instead of blocking every capture.
     return undefined

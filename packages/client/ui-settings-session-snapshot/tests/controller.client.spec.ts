@@ -20,7 +20,7 @@ function acceptWrites(host: StubConfigForm<SnapshotSettings>): void {
         Reflect.set(user, key, op.value)
       }
     }
-    host.publish({ value: value as SnapshotSettings, user })
+    host.publish({ value, user })
     return Promise.resolve(true)
   })
 }

@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { execFileSync } from 'node:child_process'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -13,13 +13,14 @@ import type { ContextFormed, LlmResolvedModelInfo, StreamChunk } from '@deepseek
 import SessionStore, { SessionId, SessionSeq } from '@deepseek-ai/dsh-session'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SessionRevertService from '@lulu-ling/dsh-session-revert'
-import SessionSnapshotService, { DEFAULT_DISK_LIMIT_BYTES, DEFAULT_GC_INTERVAL_MS, DEFAULT_HISTORY_LIMIT, DEFAULT_MAX_AGE_MS, MAX_UNTRACKED_BYTES } from '@lulu-ling/dsh-session-file-snapshot'
+import SessionSnapshotService from '@lulu-ling/dsh-session-file-snapshot'
+import { DEFAULT_DISK_LIMIT_BYTES, DEFAULT_GC_INTERVAL_MS, DEFAULT_HISTORY_LIMIT, DEFAULT_MAX_AGE_MS } from '../src/defaults.ts'
 import { homedir } from 'node:os'
 import { symlinkSync } from 'node:fs'
 import {
-  captureTree, collectSnapshots, coverTree, diffTrees, readStageRecord, readTurnBinding, recordTurnBinding,
+  MAX_UNTRACKED_BYTES, captureTree, collectSnapshots, coverTree, diffTrees, readStageRecord, readTurnBinding, recordTurnBinding,
   restoreChanged, snapshotRoot, writeStageRecord,
-} from '@lulu-ling/dsh-session-file-snapshot/src/git.ts'
+} from '../src/git.ts'
 import type { SnapshotId } from '@lulu-ling/dsh-session-file-snapshot'
 
 declare module '@deepseek-ai/dsh-llm' {
@@ -122,6 +123,52 @@ describe('session snapshots', () => {
     expect(config.maxAgeMs.get()).toBe(DEFAULT_MAX_AGE_MS)
     expect(config.gcIntervalMs.get()).toBe(DEFAULT_GC_INTERVAL_MS)
     expect(config.maxUntrackedBytes.get()).toBe(MAX_UNTRACKED_BYTES)
+  })
+
+  it.each(['ready', 'dispose', 'reject'] as const)('awaits snapshot projection registration before binding files: %s', async (ending) => {
+    const ctx = new Context()
+    await ctx.plugin(SessionStore)
+    await ctx.plugin(SessionProjectionRegistry)
+    await ctx.plugin(AgentRegistry)
+    await ctx.plugin(SessionRevertService)
+    const entered = Promise.withResolvers<undefined>()
+    const release = Promise.withResolvers<undefined>()
+    const register = ctx.sessionProjections.register.bind(ctx.sessionProjections)
+    const spy = vi.spyOn(ctx.sessionProjections, 'register').mockImplementation(async (definition) => {
+      const handle = await register(definition)
+      entered.resolve(undefined)
+      await release.promise
+      return handle
+    })
+    const bind = vi.spyOn(ctx.sessionRevert, 'bindFiles')
+    onTestFinished(async () => {
+      release.resolve(undefined)
+      spy.mockRestore()
+      bind.mockRestore()
+      await ctx.fiber.dispose()
+    })
+    const fiber = ctx.plugin(SessionSnapshotService, { dataDir: temp('dsh-snap-ready-') })
+    await entered.promise
+    expect(ctx.get('sessionSnapshots')).toBeUndefined()
+    expect(bind).not.toHaveBeenCalled()
+    if (ending === 'dispose') {
+      const disposal = fiber.dispose()
+      release.resolve(undefined)
+      await disposal
+      expect(bind).not.toHaveBeenCalled()
+      expect(ctx.get('sessionSnapshots')).toBeUndefined()
+    } else if (ending === 'reject') {
+      const failure = expect(Promise.resolve(fiber)).rejects.toThrow('snapshot registration failed')
+      release.reject(new Error('snapshot registration failed'))
+      await failure
+      expect(bind).not.toHaveBeenCalled()
+      expect(ctx.get('sessionSnapshots')).toBeUndefined()
+    } else {
+      release.resolve(undefined)
+      await fiber
+      expect(ctx.sessionSnapshots).toBeDefined()
+      expect(bind).toHaveBeenCalledOnce()
+    }
   })
 
   it('returns undefined outside a git checkout and when snapshots are off', async () => {
@@ -853,9 +900,11 @@ describe('session snapshot edges', () => {
     const { ctx, snapshots } = await mounted(repo, data, { gcIntervalMs: 60_000 })
     const timer: unknown = Reflect.get(snapshots, 'sweepTimer')
     ctx.emit('loader/volatile-update', [])
-    expect(Reflect.get(snapshots, 'sweepTimer') as unknown).toBe(timer)
+    const rearmedTimer: unknown = Reflect.get(snapshots, 'sweepTimer')
+    expect(rearmedTimer).toBe(timer)
     await ctx.fiber.dispose()
-    expect(Reflect.get(snapshots, 'sweepTimer') as unknown).toBeUndefined()
+    const disposedTimer: unknown = Reflect.get(snapshots, 'sweepTimer')
+    expect(disposedTimer).toBeUndefined()
   })
 
   it('warns when the boundary seq precedes every turn', async () => {

@@ -2,6 +2,9 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import type { SessionFace } from '@deepseek-ai/dsh-api-session-controller/client'
+import { AttachmentId } from '@deepseek-ai/dsh-attachment'
+import { FixtureSession, sessionSnapshot } from '@deepseek-ai/dsh-client-test-runtime'
+import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { SessionId, SessionSeq, type SessionEvent } from '@deepseek-ai/dsh-session/types'
 import { describe, expect, it, vi } from 'vitest'
 import { hiddenUserMessages, redoSession, registerRevertCommands, stageUndo, stagedRevertActions } from '../src/client/revert-commands.ts'
@@ -383,20 +386,17 @@ describe('revert command registration', () => {
   }) {
     const revertStage = vi.fn((atSeq: SessionSeq) => Promise.resolve({ ok: true as const, value: { atSeq, changed: true } }))
     const revertClear = vi.fn(() => Promise.resolve({ ok: true as const, value: { cleared: true } }))
-    const session = {
-      sessionId,
+    const session: SessionFace = new FixtureSession(sessionId, createSnapshotStore({
+      ...sessionSnapshot(sessionId),
+      revert: { staged: options.staged === null ? null : { atSeq: options.staged }, committed: options.committed ?? [] },
+    }), {
       eventSource: 'eventSource' in options
         ? options.eventSource
         : { getSnapshot: () => ({ entries: options.events.map(event => ({ type: 'event', event })) }) },
-      getSnapshot: () => ({
-        running: false,
-        subagent: null,
-        revert: { staged: options.staged === null ? null : { atSeq: options.staged }, committed: options.committed ?? [] },
-      }),
       revertStage,
       revertClear,
-      cancel: vi.fn(() => Promise.resolve()),
-    } as unknown as SessionFace
+      cancel: vi.fn(() => Promise.resolve({ ok: true as const, value: { accepted: true as const } })),
+    })
     return { session, revertStage, revertClear }
   }
 
@@ -548,7 +548,7 @@ describe('revert command registration', () => {
 })
 
 describe('revert command edges', () => {
-  const imageRef = { attachmentId: 'img-edge', mediaType: 'image/png' as const, bytes: 1, width: 1, height: 1 }
+  const imageRef = { attachmentId: AttachmentId('img-edge'), mediaType: 'image/png' as const, bytes: 1, width: 1, height: 1 }
 
   function imageEvent(at: number): SessionEvent<'user/message'> {
     return {
@@ -564,16 +564,17 @@ describe('revert command edges', () => {
 
   function edgeSession(id: string, entries: readonly unknown[], revert: EdgeRevert) {
     const revertStage = vi.fn((atSeq: SessionSeq) => Promise.resolve({ ok: true as const, value: { atSeq, changed: true } }))
-    const session = {
-      sessionId: SessionId(id),
-      eventSource: { getSnapshot: () => ({ entries }) },
-      getSnapshot: () => ({ running: false, subagent: null, revert }),
+    const behavior = {
       revertStage,
       revertClear: vi.fn(() => Promise.resolve({ ok: true as const, value: { cleared: true } })),
-      cancel: vi.fn(() => Promise.resolve()),
+      cancel: vi.fn(() => Promise.resolve({ ok: true as const, value: { accepted: true as const } })),
       readAttachment: vi.fn(() => Promise.resolve({ ok: true as const, value: { attachment: imageRef, data: Uint8Array.of(1) } })),
-    } as unknown as SessionFace & { revertStage: typeof revertStage }
-    return session
+    } satisfies Pick<SessionFace, 'revertStage' | 'revertClear' | 'cancel' | 'readAttachment'>
+    const session = new FixtureSession(SessionId(id), createSnapshotStore({
+      ...sessionSnapshot(SessionId(id)),
+      revert,
+    }), { eventSource: { getSnapshot: () => ({ entries }) } })
+    return Object.assign(session, behavior)
   }
 
   function shell(addAttachments = true) {

@@ -1635,6 +1635,30 @@ describe('archive follow-up lifecycle', () => {
     } finally { await result.ctx.fiber.dispose() }
   })
 
+  it('settles archive follow-up work before deleting an archived Session', async () => {
+    const result = await harness({ sessions: [header('delete-cleanup')] })
+    const release = Promise.withResolvers<undefined>()
+    try {
+      const id = brandString<SessionId>('delete-cleanup')
+      await result.registry.archiveSession(id)
+      const entered = Promise.withResolvers<undefined>()
+      result.ctx.on('workspace/session-unarchiving', async ({ sessionId }) => {
+        expect(sessionId).toBe(id)
+        entered.resolve(undefined)
+        await release.promise
+      })
+      const deletion = result.registry.deleteSession(id)
+      await entered.promise
+      expect(result.registry.archivedSessionIds).toContain(id)
+      release.resolve(undefined)
+      await deletion
+      expect(result.registry.archivedSessionIds).toEqual([])
+    } finally {
+      release.resolve(undefined)
+      await result.ctx.fiber.dispose()
+    }
+  })
+
   it('retains successful archival when follow-up admission fails', async () => {
     const result = await harness({ sessions: [header('cleanup-error')] })
     try {
