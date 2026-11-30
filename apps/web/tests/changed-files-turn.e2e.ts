@@ -1,5 +1,6 @@
 /** A turn that edits, creates, and shell-appends files in a git workspace ends with the changed-files card; its rows open the review. */
 import { execFileSync } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -7,6 +8,7 @@ import { fileURLToPath } from 'node:url'
 import { chromium, type Browser, type Page } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it, onTestFinished } from 'vitest'
 import type {} from '@deepseek-ai/dsh-workspace-changes'
+import type {} from '@lulu-ling/dsh-session-file-snapshot'
 import type { ChangesSummary } from '@deepseek-ai/dsh-client-ui-deliverables/src/changes.ts'
 import { deriveReplayScript, parseSessionLog } from '@deepseek-ai/dsh-llm-replay'
 import { PartialArguments } from '@deepseek-ai/dsh-util-values'
@@ -66,9 +68,19 @@ describe('web e2e: a git workspace turn ends with its changed files', () => {
   let releasePreparations: (() => void) | undefined
 
   beforeAll(async () => {
+    replayRoot = await mkdtemp(join(tmpdir(), 'dsh-changed-files-turn-replay-'))
+    const snapshotData = join(replayRoot, 'snapshots')
+    const orphan = join(snapshotData, 'orphan')
+    execFileSync('git', ['init', '--bare', '-q', orphan])
+    const object = execFileSync('git', ['--git-dir', orphan, 'hash-object', '-w', '--stdin'], { input: randomBytes(512 * 1024) })
+    execFileSync('git', ['--git-dir', orphan, 'pack-objects', join(orphan, 'objects', 'pack', 'pack')], { input: object })
+    execFileSync('git', ['--git-dir', orphan, 'prune-packed'])
+    const snapshotOverlay = join(replayRoot, 'snapshots.overlay.yml')
+    await writeFile(snapshotOverlay, JSON.stringify([{
+      id: 'session-snapshot', config: { dataDir: snapshotData, diskLimitBytes: 256 * 1024 },
+    }]))
     let replayOverride: string | undefined
     if (MODE !== 'record') {
-      replayRoot = await mkdtemp(join(tmpdir(), 'dsh-changed-files-turn-replay-'))
       replayOverride = join(replayRoot, 'replay.override.json')
       const script = deriveReplayScript(parseSessionLog(await readFile(FIXTURE, 'utf8')))
       // Recorded absolute paths must follow each isolated Session's working directory.
@@ -78,7 +90,7 @@ describe('web e2e: a git workspace turn ends with its changed files', () => {
     scaffold = await launchWebScaffold({
       developerTools: false,
       compareReplaySession: MODE === 'refresh' ? true : 'read-only',
-      extraOverlayPath: fileURLToPath(new URL('./changed-files-turn.overlay.yml', import.meta.url)),
+      extraOverlayPath: [fileURLToPath(new URL('./changed-files-turn.overlay.yml', import.meta.url)), snapshotOverlay],
       ...(replayOverride === undefined ? {} : { replayFixture: FIXTURE, replayOverride }),
     })
     await seedRepository(join(scaffold.workspaceCwd, 'workspace'))
@@ -106,7 +118,7 @@ describe('web e2e: a git workspace turn ends with its changed files', () => {
     }
   })
 
-  it('records the edited, created, and shell-appended files with their line counts', async () => {
+  it('records the edited, created, and shell-appended files and restores them after a snapshot sweep', async () => {
     if (MODE !== 'record') expect(fixtureUserPrompts(await readFile(FIXTURE, 'utf8'))).toEqual([PROMPT])
     const settled = scaffold.whenTurnSettled()
     const preparations = ['edit', 'write'].map(name => ({
@@ -162,6 +174,7 @@ describe('web e2e: a git workspace turn ends with its changed files', () => {
       const argumentPath = preparation.args.text('file_path')
       if (argumentPath === undefined) throw new Error('held preparation has no string file_path')
       await row.getByText(argumentPath, { exact: true }).waitFor()
+      if (preparation.name === 'edit') await scaffold.ctx.sessionSnapshots.collect()
       expect(await row.getByRole('button').count()).toBe(0)
       expect(await row.locator('[aria-expanded]').count()).toBe(0)
       expect(await row.locator('pre').count()).toBe(0)
@@ -266,6 +279,16 @@ describe('web e2e: a git workspace turn ends with its changed files', () => {
       rowFontSize: '11px',
       pathFontSize: '12px',
     })
+    await page.getByRole('button', { name: '撤回消息', exact: true }).click()
+    await expect.poll(() => session.snapshotEvents().some(event => event.type === 'session/revert/staged')).toBe(true)
+    expect(await readFile(join(cwd, 'intro.md'), 'utf8')).toBe('# 示例项目\n\n一个用于演示的仓库。\n')
+    expect(await readFile(join(cwd, 'notes.txt'), 'utf8')).toBe('start\n')
+    await expect(readFile(join(cwd, 'src/util.ts'))).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(await readFile(join(cwd, 'app.local'), 'utf8')).toBe('mode=demo\n')
+    await page.getByRole('button', { name: /^已撤回 1 条消息/ }).click()
+    await page.getByRole('button', { name: '恢复这条消息', exact: true }).click()
+    await expect.poll(() => session.snapshotEvents().some(event => event.type === 'session/revert/cleared')).toBe(true)
+    await assertFinalWorkspaceSnapshot(DIR, cwd, { ignoredRootEntries: ['.git'] })
     expect(tripwire.pageErrors).toEqual([])
     expect(tripwire.warnings).toEqual([])
   })

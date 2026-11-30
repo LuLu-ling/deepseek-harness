@@ -40,6 +40,8 @@ Mount it after `@lulu-ling/dsh-session-revert`. It attaches file restore to that
 
 Each capture is bound to its turn, or to the step that admitted the human message, in the snapshot directory. Before a stage overwrites a path the first-stage tree lacks, such as an untracked file that grew past `maxUntrackedBytes`, it adds that path's current bytes to the first-stage tree, so clear can write it back. Deletions run before writes, so a file that became a directory, or the reverse, comes back too. A turn tree the retention limits already deleted cannot be restored. A failed capture or restore logs a warning and leaves the message revert in place.
 
+Failed or cancelled turns use the same pre-step captures; file restore does not require a final assistant response. Disk sweeps reclaim unreachable packed Git objects before evicting retained trees for disk usage. This cannot recover snapshots that an earlier sweep already deleted.
+
 -----
 
 <a id="model-experience"></a>

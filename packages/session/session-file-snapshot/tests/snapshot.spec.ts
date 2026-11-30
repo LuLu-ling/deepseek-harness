@@ -2,13 +2,14 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { execFileSync } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import { createInboxStub, mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
-import { createUserMessage, LlmAdapter } from '@deepseek-ai/dsh-llm'
+import { createUserMessage, LlmAdapter, LlmError } from '@deepseek-ai/dsh-llm'
 import type { ContextFormed, LlmResolvedModelInfo, StreamChunk } from '@deepseek-ai/dsh-llm'
 import SessionStore, { SessionId, SessionSeq } from '@deepseek-ai/dsh-session'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
@@ -71,6 +72,16 @@ function backdate(dataDir: string, at: number): void {
     return { id, at }
   })
   writeFileSync(path, JSON.stringify(next))
+}
+
+/** Legacy cleanup can leave an unreachable pack after deleting every history row. */
+function orphanedPack(dataDir: string): void {
+  const gitDir = join(dataDir, 'orphan')
+  execFileSync('git', ['init', '--bare', '-q', gitDir])
+  const object = execFileSync('git', ['--git-dir', gitDir, 'hash-object', '-w', '--stdin'], { input: randomBytes(512 * 1024) })
+  execFileSync('git', ['--git-dir', gitDir, 'pack-objects', join(gitDir, 'objects', 'pack', 'pack')], { input: object })
+  execFileSync('git', ['--git-dir', gitDir, 'prune-packed'])
+  writeFileSync(join(gitDir, 'dsh-history.json'), '[]')
 }
 
 
@@ -376,6 +387,36 @@ describe('session snapshots', () => {
     expect(objectExists(data, id!)).toBe(false)
   })
 
+  it('reclaims expired packed trees without losing shared objects needed by a retained tree', async () => {
+    const repo = temp('dsh-snap-packed-')
+    const data = temp('dsh-snap-data-')
+    gitInit(repo)
+    const { ctx, snapshots } = await mounted(repo, data)
+    try {
+      writeFileSync(join(repo, 'same.txt'), 'keep\n')
+      writeFileSync(join(repo, 'a.txt'), randomBytes(64 * 1024))
+      const first = (await snapshots.capture(repo))!
+      const kept = randomBytes(64 * 1024)
+      writeFileSync(join(repo, 'a.txt'), kept)
+      const second = (await snapshots.capture(repo))!
+      const gitDir = gitDirOf(data)
+      execFileSync('git', ['--git-dir', gitDir, 'repack', '-ad'])
+      await collectSnapshots(data, {
+        historyLimit: 1, diskLimitBytes: DEFAULT_DISK_LIMIT_BYTES,
+        maxAgeMs: DEFAULT_MAX_AGE_MS, pinned: new Set(), now: Date.now(),
+      })
+      expect(objectExists(data, first)).toBe(false)
+      expect(objectExists(data, second)).toBe(true)
+      writeFileSync(join(repo, 'a.txt'), 'changed again\n')
+      rmSync(join(repo, 'same.txt'))
+      await snapshots.restore(repo, second)
+      expect(readFileSync(join(repo, 'a.txt'))).toEqual(kept)
+      expect(readFileSync(join(repo, 'same.txt'), 'utf8')).toBe('keep\n')
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
   it('drops the oldest tree when the snapshot root exceeds diskLimitBytes', async () => {
     const repo = temp('dsh-snap-disk-')
     const data = temp('dsh-snap-data-')
@@ -452,6 +493,7 @@ describe('session snapshot restore', () => {
     const [, second] = turns(before.agent.session, 'one', 'two')
     await before.ctx.sessionRevert.stage(before.agent, second!)
     expect(read(join(repo, 'a.txt'))).toBe('B\n')
+    execFileSync('git', ['--git-dir', gitDirOf(data), 'repack', '-ad'])
     await expect(before.snapshots.collect()).resolves.toBeUndefined()
 
     const after = await mounted(repo, data)
@@ -940,7 +982,7 @@ function objectExistsIn(dataDir: string, id: string): boolean {
 class WritingAdapter extends LlmAdapter {
   requests = 0
 
-  constructor(private readonly write: (request: number) => void) {
+  constructor(private readonly write: (request: number) => void | Promise<void>) {
     super()
   }
 
@@ -950,7 +992,7 @@ class WritingAdapter extends LlmAdapter {
 
   override async * stream(): AsyncIterable<StreamChunk> {
     this.requests += 1
-    this.write(this.requests)
+    await this.write(this.requests)
     yield { type: 'block-start', index: 0, blockType: 'text' }
     yield { type: 'block-end', index: 0, block: { type: 'text', text: `done ${this.requests}` } }
     yield { type: 'finish', reason: { kind: 'stop' } }
@@ -958,6 +1000,75 @@ class WritingAdapter extends LlmAdapter {
 }
 
 describe('session snapshots in a running agent loop', () => {
+  it.each(['network', 'cancel', 'reload'] as const)('restores incomplete file changes after a disk-pressure sweep: %s', async (ending) => {
+    const repo = temp('dsh-snap-interrupted-')
+    const data = temp('dsh-snap-data-')
+    gitInit(repo)
+    orphanedPack(data)
+    const file = join(repo, 'a.txt')
+    const removed = join(repo, 'removed.txt')
+    const created = join(repo, 'created.txt')
+    writeFileSync(file, 'start\n')
+    writeFileSync(removed, 'keep\n')
+    const changed = Promise.withResolvers<undefined>()
+    const release = Promise.withResolvers<undefined>()
+    const ctx = new Context()
+    try {
+      await mountAgentLoopTestDependencies(ctx)
+      await ctx.plugin(AgentLoop, { agents: [] })
+      await ctx.plugin(SessionRevertService)
+      const config = { dataDir: data, diskLimitBytes: 256 * 1024 }
+      const snapshotFiber = ctx.plugin(SessionSnapshotService, config)
+      await snapshotFiber
+      const log = warnings(ctx)
+      ctx.llm.registerAdapter(['writer'], new WritingAdapter(async (request) => {
+        writeFileSync(file, `turn ${request}\n`)
+        if (request !== 2) return
+        rmSync(removed)
+        writeFileSync(created, 'partial creation\n')
+        changed.resolve(undefined)
+        await release.promise
+        writeFileSync(file, 'last partial write\n')
+        if (ending !== 'cancel') throw new LlmError('connection lost', 'TRANSPORT')
+      }))
+      const agent = await ctx.agentLoop.create(SessionId(`snapshot-${ending}`), { provider: 'writer', model: 'writer' }, { cwd: repo })
+      agent.followup(createUserMessage({ content: [{ type: 'text', text: 'complete the first turn' }], source: { kind: 'user' } }))
+      await agent.whenIdle()
+      agent.followup(createUserMessage({ content: [{ type: 'text', text: 'interrupt after changing files' }], source: { kind: 'user' } }))
+      await changed.promise
+      await ctx.sessionSnapshots.collect()
+      const boundary = agent.session.snapshotEvents().findLast(event => event.type === 'user/message' && event.data.source.kind === 'user')!.seq
+      let staged: Promise<unknown>
+      if (ending === 'cancel') {
+        staged = ctx.sessionRevert.stage(agent, boundary)
+        release.resolve(undefined)
+      } else {
+        release.resolve(undefined)
+        await agent.whenIdle()
+        if (ending === 'reload') {
+          await snapshotFiber.dispose()
+          await ctx.plugin(SessionSnapshotService, config)
+        }
+        staged = ctx.sessionRevert.stage(agent, boundary)
+      }
+      await staged
+      expect(agent.session.snapshotEvents().findLast(event => event.type === 'turn/end')).toMatchObject({
+        data: { reason: { kind: ending === 'cancel' ? 'aborted' : 'error' } },
+      })
+      expect(read(file)).toBe('turn 1\n')
+      expect(read(removed)).toBe('keep\n')
+      expect(read(created)).toBe('<missing>')
+      await ctx.sessionRevert.clear(agent)
+      expect(read(file)).toBe('last partial write\n')
+      expect(read(removed)).toBe('<missing>')
+      expect(read(created)).toBe('partial creation\n')
+      expect(log).not.toHaveBeenCalledWith(expect.stringMatching(/^session-snapshot:/))
+    } finally {
+      release.resolve(undefined)
+      await ctx.fiber.dispose()
+    }
+  })
+
   it('undoes and redoes the files of real turns, and a new prompt freezes the undo', async () => {
     const repo = temp('dsh-snap-loop-')
     const data = temp('dsh-snap-data-')

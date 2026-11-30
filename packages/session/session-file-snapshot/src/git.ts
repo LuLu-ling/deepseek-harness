@@ -600,17 +600,29 @@ const PRUNE_EXPIRE = '2099-01-01'
 /**
  * Delete snapshot trees that exceed the configured count, age, or disk limit.
  * A tree listed in `pinned`, or saved for an open revert, stays.
+ * Unreachable packed objects are reclaimed before disk pressure evicts retained trees.
  * @param dataDir - parent of the isolated git directories.
  * @param options - limits and the trees that must stay.
  */
 export async function collectSnapshots(dataDir: string, options: SnapshotRetention): Promise<void> {
   const repos = await snapshotRepos(dataDir)
   for (const gitDir of repos) await expireRepo(gitDir, options)
+  let bytes = await directoryBytes(dataDir)
+  if (bytes > options.diskLimitBytes) {
+    for (const gitDir of repos) {
+      await lockSnapshot(gitDir, async () => {
+        const packs = await readdir(join(gitDir, 'objects', 'pack'))
+        if (packs.some(name => name.endsWith('.pack'))) await removeObjects(gitDir, [])
+      })
+    }
+    bytes = await directoryBytes(dataDir)
+  }
   // Each pass drops one history row, so the loop ends once only pinned trees remain.
-  while (await directoryBytes(dataDir) > options.diskLimitBytes) {
+  while (bytes > options.diskLimitBytes) {
     const oldest = await oldestUnpinned(repos, options.pinned)
     if (oldest === undefined) return
     await dropOne(oldest.gitDir, oldest.id)
+    bytes = await directoryBytes(dataDir)
   }
 }
 
@@ -671,6 +683,9 @@ async function removeObjects(gitDir: string, ids: readonly string[]): Promise<vo
   await git(gitDir, ['reflog', 'expire', '--expire=now', '--expire-unreachable=now', '--all'], env)
   // The snapshot index is not the user's. Emptying it lets prune delete a tree that was still checked out there.
   await git(gitDir, ['read-tree', '--empty'], env)
+  // prune only removes loose objects; repack also releases unreachable objects in old packs.
+  const packs = await readdir(join(gitDir, 'objects', 'pack'))
+  if (packs.some(name => name.endsWith('.pack'))) await git(gitDir, ['repack', '-ad'], env)
   await git(gitDir, ['prune', '--expire', PRUNE_EXPIRE], env)
 }
 
